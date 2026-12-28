@@ -9,7 +9,9 @@ import TeacherDashboard from './components/TeacherDashboard';
 import {
   normalizeProctorKey,
   pushDocumentToFirebase,
+  pushStudentToFirebase,
   subscribeToFirebaseDocuments,
+  subscribeToFirebaseStudents,
 } from './utils/firebaseSync';
 
 const SESSION_KEY = 'adapt_session_user';
@@ -157,8 +159,17 @@ export default function App() {
       apiRequest(getBootstrapUrl(currentUser))
         .then((data) => {
           const docs = data.documents || [];
+          const nextStudents = data.students || [];
           docs.forEach((d) => knownDocIdsRef.current.add(d.id));
-          setStudents(data.students || []);
+          setStudents((prev) => {
+            const byUsn = new Map(nextStudents.map((s) => [s.usn, s]));
+            for (const existing of prev) {
+              if (!byUsn.has(existing.usn) && existing._fromFirebase) {
+                byUsn.set(existing.usn, existing);
+              }
+            }
+            return Array.from(byUsn.values());
+          });
           setDocuments((prev) => {
             const byId = new Map(docs.map((d) => [d.id, d]));
             // Preserve any Firebase-synced docs not yet in local SQLite (cross-network upload)
@@ -244,7 +255,7 @@ export default function App() {
   // Firebase Cloud Firestore real-time subscription (cross-device / cross-network)
   useEffect(() => {
     if (!currentUser) return undefined;
-    return subscribeToFirebaseDocuments({
+    const unsubDocs = subscribeToFirebaseDocuments({
       user: currentUser,
       onDocumentsSync: (syncedDocs, addedDocs) => {
         if (!syncedDocs.length) return;
@@ -277,6 +288,30 @@ export default function App() {
         }
       },
     });
+
+    const unsubStudents = subscribeToFirebaseStudents({
+      user: currentUser,
+      onStudentsSync: (syncedStudents) => {
+        if (!syncedStudents.length) return;
+        setStudents((prev) => {
+          const map = new Map(prev.map((s) => [s.usn, s]));
+          for (const remote of syncedStudents) {
+            const existing = map.get(remote.usn);
+            map.set(remote.usn, {
+              ...existing,
+              ...remote,
+              _fromFirebase: true,
+            });
+          }
+          return Array.from(map.values());
+        });
+      },
+    });
+
+    return () => {
+      unsubDocs?.();
+      unsubStudents?.();
+    };
   }, [currentUser, showToast]);
 
   const handleCategoryChange = (category) => {
@@ -294,6 +329,9 @@ export default function App() {
       body: JSON.stringify(authPayload),
     });
 
+    if (data.student) {
+      pushStudentToFirebase(data.student).catch(() => {});
+    }
     await loadDatabase(data.user);
 
     setCurrentUser(data.user);
@@ -327,11 +365,12 @@ export default function App() {
   const handleUploadDocument = async (payload) => {
     try {
       if (payload.replaceDocId) {
+        const existingDoc = documents.find((d) => d.id === payload.replaceDocId) || null;
         const data = await apiRequest(
           `/api/documents/${encodeURIComponent(payload.replaceDocId)}/resubmit`,
           {
             method: 'PUT',
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, document: existingDoc }),
           }
         );
         knownDocIdsRef.current.add(data.document.id);
@@ -401,12 +440,14 @@ export default function App() {
   const handleApproveDocument = async (docId) => {
     if (!currentUser) return;
     try {
+      const targetDoc = documents.find((d) => d.id === docId) || null;
       const data = await apiRequest(
         `/api/documents/${encodeURIComponent(docId)}/approve`,
         {
           method: 'POST',
           body: JSON.stringify({
             verifiedBy: `${currentUser.name} (${currentUser.identifier})`,
+            document: targetDoc,
           }),
         }
       );
@@ -426,6 +467,7 @@ export default function App() {
   const handleRejectDocument = async (docId, feedback) => {
     if (!currentUser) return;
     try {
+      const targetDoc = documents.find((d) => d.id === docId) || null;
       const data = await apiRequest(
         `/api/documents/${encodeURIComponent(docId)}/reject`,
         {
@@ -433,6 +475,7 @@ export default function App() {
           body: JSON.stringify({
             verifiedBy: `${currentUser.name} (${currentUser.identifier})`,
             feedback,
+            document: targetDoc,
           }),
         }
       );
@@ -519,10 +562,7 @@ export default function App() {
     <div className="min-h-screen bg-[#F5F6F8] dark:bg-[#0B0D11] text-[#0F1115] transition-colors duration-200">
       {dbError && (
         <div className="bg-rose-600 text-white text-xs font-semibold px-4 py-2 text-center">
-          {dbError} — Start unified server with{' '}
-          <code className="font-mono bg-black/25 px-1.5 py-0.5 rounded">
-            npm run dev
-          </code>
+          {dbError} — Check that the ADAPT API server is reachable.
         </div>
       )}
 
@@ -610,6 +650,7 @@ export default function App() {
                   }),
                 });
                 setStudents((prev) => [...data.added, ...prev]);
+                (data.added || []).forEach((s) => pushStudentToFirebase(s).catch(() => {}));
                 return data;
               }}
               onSaveAttendance={async (usn, attendance) => {
@@ -623,6 +664,7 @@ export default function App() {
                 setStudents((prev) =>
                   prev.map((s) => (s.usn === usn ? data.student : s))
                 );
+                if (data.student) pushStudentToFirebase(data.student).catch(() => {});
               }}
               onSaveMarks={async (usn, marks) => {
                 const data = await apiRequest(
@@ -635,6 +677,7 @@ export default function App() {
                 setStudents((prev) =>
                   prev.map((s) => (s.usn === usn ? data.student : s))
                 );
+                if (data.student) pushStudentToFirebase(data.student).catch(() => {});
               }}
             />
           )}

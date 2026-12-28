@@ -1,0 +1,9 @@
+node_modules
+.git
+.DS_Store
+*.log
+server/*.db
+server/*.db-wal
+server/*.db-shm
+server/vision_ocr
+dist

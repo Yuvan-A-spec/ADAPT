@@ -5,7 +5,7 @@ import {
   SEMESTER_FEE_SCHEDULE,
   createAcademicMetrics,
   formatINR,
-} from '../data/mockRecords';
+} from '../data/mockRecords.js';
 
 const KNOWN_ISSUER_PATTERNS = [
   { re: /SBI\s*Collect|State Bank/i, label: 'SBI Collect • RVCE Accounts' },

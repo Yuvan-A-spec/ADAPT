@@ -132,6 +132,63 @@ export async function pushDocumentToFirebase(docItem) {
   return true;
 }
 
+export async function pushStudentToFirebase(studentItem) {
+  const firestore = getFirestoreInstance();
+  if (!firestore || !studentItem?.usn) return false;
+
+  const proctorName = studentItem.proctorName || '';
+  const payload = stripUndefined({
+    ...studentItem,
+    proctorName,
+    proctorKey: normalizeProctorKey(proctorName),
+    updatedAtMs: Date.now(),
+  });
+
+  await setDoc(doc(firestore, 'adapt_students', studentItem.usn), payload, {
+    merge: true,
+  });
+  return true;
+}
+
+export function subscribeToFirebaseStudents({ user, onStudentsSync }) {
+  const cfg = getStoredFirebaseConfig();
+  if (!cfg || !user) return () => {};
+
+  let firestore;
+  try {
+    firestore = getFirestoreInstance();
+  } catch {
+    return () => {};
+  }
+  if (!firestore) return () => {};
+
+  const baseCol = collection(firestore, 'adapt_students');
+  let q = baseCol;
+  if (user.role === 'teacher' && user.proctorScoped) {
+    q = query(
+      baseCol,
+      where(
+        'proctorKey',
+        '==',
+        normalizeProctorKey(user.assignedProctorName || user.name)
+      )
+    );
+  } else if (user.role === 'student') {
+    q = query(baseCol, where('usn', '==', user.identifier));
+  }
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const synced = snapshot.docs.map((d) => d.data());
+      onStudentsSync?.(synced);
+    },
+    () => {
+      // Ignore permission/offline errors gracefully
+    }
+  );
+}
+
 export function subscribeToFirebaseDocuments({
   user,
   onDocumentsSync,
