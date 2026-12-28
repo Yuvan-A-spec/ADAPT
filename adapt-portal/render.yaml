@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: adapt
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: node server/server.js
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: ADAPT_DB_PATH
+        value: /var/data/adapt.db
+    disk:
+      name: adapt-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
